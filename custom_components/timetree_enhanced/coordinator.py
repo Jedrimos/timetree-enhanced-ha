@@ -30,7 +30,7 @@ from .const import (
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
 )
-from .events import expand_event, filter_events_in_range
+from .events import expand_event, filter_events_in_range, get_tz
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -51,6 +51,7 @@ class TimeTreeCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry, api: TimeTreeAPI) -> None:
         self.api = api
+        self.local_tz = get_tz(hass.config.time_zone)
         self.calendar_id: str = entry.data[CONF_CALENDAR_ID]
         self.tz_name: str = entry.data.get(CONF_TIMEZONE) or hass.config.time_zone
         self.fetch_days: int = int(
@@ -131,7 +132,7 @@ class TimeTreeCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
                 if lbl.get("id") is not None
             }
 
-        now = datetime.now(UTC)
+        now = datetime.now(self.local_tz)
         # Start of today so events that began earlier today are included.
         window_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
         window_end = window_start + timedelta(days=self.fetch_days)
@@ -142,9 +143,9 @@ class TimeTreeCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
                 lbl = self.labels.get(ev["label_id"]) or self.labels.get(str(ev["label_id"]))
                 if lbl:
                     ev = {**ev, "label": lbl}
-            expanded.extend(expand_event(ev, window_start, window_end, self.tz_name))
+            expanded.extend(expand_event(ev, window_start, window_end, self.tz_name, self.local_tz))
 
-        events = filter_events_in_range(expanded, window_start, window_end)
+        events = filter_events_in_range(expanded, window_start, window_end, self.local_tz)
         _LOGGER.debug(
             "TimeTree Enhanced: %d events in window (%d raw, %d after expansion) for %s",
             len(events),

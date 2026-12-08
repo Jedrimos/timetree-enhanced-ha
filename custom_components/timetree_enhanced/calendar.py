@@ -7,7 +7,7 @@ Creates:
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, datetime, timedelta
 import logging
 from typing import Any
 
@@ -88,8 +88,9 @@ class TimeTreeBaseCalendar(TimeTreeEntity, CalendarEntity):
         return True
 
     def _events_between(self, start: datetime, end: datetime) -> list[CalendarEvent]:
-        start = start if start.tzinfo else start.replace(tzinfo=UTC)
-        end = end if end.tzinfo else end.replace(tzinfo=UTC)
+        local_tz = dt_util.get_default_time_zone()
+        start = start if start.tzinfo else start.replace(tzinfo=local_tz)
+        end = end if end.tzinfo else end.replace(tzinfo=local_tz)
         found: list[tuple[datetime, CalendarEvent]] = []
         for raw in self.coordinator.data or []:
             if not self._event_belongs(raw):
@@ -97,7 +98,7 @@ class TimeTreeBaseCalendar(TimeTreeEntity, CalendarEntity):
             cal_event = raw_to_calendar_event(raw)
             if cal_event is None:
                 continue
-            ev_start, ev_end = bounds_as_utc((cal_event.start, cal_event.end))
+            ev_start, ev_end = bounds_as_utc((cal_event.start, cal_event.end), local_tz)
             if ev_start < end and ev_end > start:
                 found.append((ev_start, cal_event))
         found.sort(key=lambda item: item[0])

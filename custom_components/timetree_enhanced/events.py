@@ -120,16 +120,18 @@ def event_bounds(ev: dict[str, Any]) -> tuple[date, date] | tuple[datetime, date
     return start, end
 
 
-def bounds_as_utc(bounds: tuple[Any, Any]) -> tuple[datetime, datetime]:
-    """Convert event bounds (dates or datetimes) into aware UTC datetimes."""
-    return as_utc_datetime(bounds[0]), as_utc_datetime(bounds[1])
+def bounds_as_utc(
+    bounds: tuple[date | datetime, date | datetime], local_tz: tzinfo = UTC
+) -> tuple[datetime, datetime]:
+    """Resolve all-day dates at local midnight and return both bounds in UTC."""
+    return as_utc_datetime(bounds[0], local_tz), as_utc_datetime(bounds[1], local_tz)
 
 
-def as_utc_datetime(value: date | datetime) -> datetime:
-    """Return an aware datetime for a date (midnight UTC) or datetime."""
-    if isinstance(value, datetime):
-        return value if value.tzinfo else value.replace(tzinfo=UTC)
-    return datetime.combine(value, time.min, tzinfo=UTC)
+def as_utc_datetime(value: date | datetime, local_tz: tzinfo = UTC) -> datetime:
+    """Resolve a date at local midnight or normalize a timestamp to UTC."""
+    if not isinstance(value, datetime):
+        value = datetime.combine(value, time.min, tzinfo=local_tz)
+    return value.astimezone(UTC) if value.tzinfo else value.replace(tzinfo=UTC)
 
 
 def label_name(ev: dict[str, Any]) -> str:
@@ -237,6 +239,7 @@ def expand_event(
     window_start: datetime,
     window_end: datetime,
     default_tz: str | None = None,
+    all_day_tz: tzinfo = UTC,
 ) -> list[dict[str, Any]]:
     """Return the occurrences of ``ev`` that overlap ``[window_start, window_end]``.
 
@@ -265,6 +268,15 @@ def expand_event(
     all_day = is_all_day(ev)
     # All-day events live at midnight UTC; timed events in their own zone.
     tz = UTC if all_day else get_tz(ev.get("start_timezone"), default_tz)
+    if all_day:
+        # TimeTree recurrence dates are encoded at UTC midnight. Map the
+        # window into local wall-clock time before searching those dates.
+        search_start = window_start.astimezone(all_day_tz).replace(tzinfo=UTC)
+        search_end = window_end.astimezone(all_day_tz).replace(tzinfo=UTC)
+        lookback = duration + timedelta(days=1)
+    else:
+        search_start, search_end = window_start, window_end
+        lookback = duration
 
     rule_text = "\n".join(
         _normalise_rrule(ln if ":" in ln else f"RRULE:{ln}", tz) for ln in rrule_lines
@@ -282,8 +294,8 @@ def expand_event(
         rule = rrulestr(rule_text, dtstart=dtstart_local, forceset=True)
         # For all-day events, an all-day occurrence that starts before the
         # window but is still running must be included → subtract duration.
-        search_from = _to_local_naive(window_start - duration, tz) - timedelta(seconds=1)
-        search_to = _to_local_naive(window_end, tz)
+        search_from = _to_local_naive(search_start - lookback, tz) - timedelta(seconds=1)
+        search_to = _to_local_naive(search_end, tz)
         starts = rule.between(search_from, search_to, inc=True)
     except (ValueError, TypeError, OverflowError) as err:
         _LOGGER.debug(
@@ -306,9 +318,13 @@ def expand_event(
         else:
             # Keep the wall-clock duration stable across DST changes.
             occ_end = _localize(local_start + duration, tz).astimezone(UTC)
-        if occ_end < window_start or occ_start > window_end:
-            continue
         occ = _with_bounds(ev, occ_start, occ_end)
+        bounds = event_bounds(occ)
+        if bounds is None:
+            continue
+        occ_start_utc, occ_end_utc = bounds_as_utc(bounds, all_day_tz)
+        if occ_end_utc <= window_start or occ_start_utc >= window_end:
+            continue
         occ["recurrence_id"] = (
             local_start.strftime("%Y%m%d") if all_day else occ_start.strftime("%Y%m%dT%H%M%SZ")
         )
@@ -324,7 +340,10 @@ def expand_event(
 
 
 def filter_events_in_range(
-    events: list[dict[str, Any]], start: datetime, end: datetime
+    events: list[dict[str, Any]],
+    start: datetime,
+    end: datetime,
+    local_tz: tzinfo = UTC,
 ) -> list[dict[str, Any]]:
     """Return only events whose bounds overlap ``[start, end]``."""
     result = []
@@ -332,13 +351,15 @@ def filter_events_in_range(
         bounds = event_bounds(ev)
         if bounds is None:
             continue
-        ev_start, ev_end = bounds_as_utc(bounds)
-        if ev_end > start and ev_start <= end:
+        ev_start, ev_end = bounds_as_utc(bounds, local_tz)
+        if ev_end > start and ev_start < end:
             result.append(ev)
     return result
 
 
-def active_labels(events: list[dict[str, Any]], now: datetime) -> list[dict[str, str]]:
+def active_labels(
+    events: list[dict[str, Any]], now: datetime, local_tz: tzinfo = UTC
+) -> list[dict[str, str]]:
     """Return the labels used by at least one event that has not ended yet.
 
     Each entry has ``name`` and ``color``; the list is sorted by name.
@@ -351,7 +372,7 @@ def active_labels(events: list[dict[str, Any]], now: datetime) -> list[dict[str,
         bounds = event_bounds(ev)
         if bounds is None:
             continue
-        _, ev_end = bounds_as_utc(bounds)
+        _, ev_end = bounds_as_utc(bounds, local_tz)
         if ev_end <= now:
             continue
         label = ev.get("label") or {}
