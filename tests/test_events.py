@@ -202,3 +202,27 @@ def test_color_to_str() -> None:
     assert color_to_str(0xFF8800) == "#ff8800"
     assert color_to_str("#abcdef") == "#abcdef"
     assert color_to_str(None) == ""
+
+
+def test_all_day_series_uses_local_day_across_dst() -> None:
+    start = datetime(2026, 3, 29, tzinfo=BERLIN)
+    end = datetime(2026, 3, 30, tzinfo=BERLIN)
+    raw = {
+        "start_at": "2026-03-28",
+        "end_at": "2026-03-28",
+        "all_day": True,
+        "recurrences": ["RRULE:FREQ=DAILY;COUNT=3"],
+    }
+    events = expand_event(raw, start, end, all_day_tz=BERLIN)
+
+    assert [event_bounds(event) for event in events] == [(date(2026, 3, 29), date(2026, 3, 30))]
+    assert filter_events_in_range(events, start, end, BERLIN) == events
+
+
+def test_all_day_event_remains_active_until_local_midnight() -> None:
+    eastern = ZoneInfo("America/New_York")
+    now = datetime(2026, 12, 8, 23, 30, tzinfo=eastern)
+    event = {"start_at": "2026-12-08", "all_day": True, "label": {"name": "Family"}}
+
+    assert len(active_labels([event], now, eastern)) == 1
+    assert filter_events_in_range([event], now, now + timedelta(hours=1), eastern) == [event]

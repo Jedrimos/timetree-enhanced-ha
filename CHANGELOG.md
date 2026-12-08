@@ -6,6 +6,12 @@ Format basiert auf [Keep a Changelog](https://keepachangelog.com/de/1.0.0/).
 
 ---
 
+## [1.1.1] – 2026-12-08
+
+### Behoben
+
+- Ganztagstermine und wiederkehrende Ganztagstermine werden anhand der lokalen Tagesgrenzen von Home Assistant gefiltert.
+
 ## [1.1.0] – 2026-11-22
 
 ### Bugfixes

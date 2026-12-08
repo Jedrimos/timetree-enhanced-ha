@@ -58,7 +58,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: TimeTreeConfigEntry) -> 
 def _discover_members(coordinator: TimeTreeCoordinator) -> list[dict[str, Any]]:
     """Return one sub-calendar definition per label with upcoming events."""
     members: list[dict[str, Any]] = []
-    for lbl in active_labels(coordinator.data or [], datetime.now(UTC)):
+    for lbl in active_labels(coordinator.data or [], datetime.now(UTC), coordinator.local_tz):
         name = lbl["name"]
         if name.lower() in DEFAULT_LABEL_NAMES:
             continue
